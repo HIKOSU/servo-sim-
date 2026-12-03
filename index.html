@@ -1,0 +1,1553 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RC Flight Demo: Switch Pro Con × Arduino Servo Controller</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      border-radius: 0px !important;
+    }
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+    /* Crisp architectural graph grid */
+    .blueprint-grid {
+      background-color: #ffffff;
+      background-size: 20px 20px;
+      background-image:
+        linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+        linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+    }
+    /* Sharp rectangular range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #e2e8f0;
+      height: 6px;
+      border: 1px solid #94a3b8;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 16px;
+      background: #0f172a;
+      cursor: pointer;
+      border: 1px solid #0f172a;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 12px;
+      height: 16px;
+      background: #0f172a;
+      cursor: pointer;
+      border: 1px solid #0f172a;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+    .btn-active {
+      fill: #0284c7 !important;
+      stroke: #0f172a !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-slate-900 selection:text-white">
+
+  <!-- Top Notification Banner (Toast) -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- Header & Hardware Connection Bar -->
+  <header class="sticky top-0 z-30 bg-white border-b-2 border-slate-900 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <!-- Title & Subtitle -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 bg-slate-900 text-white flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="square" stroke-linejoin="miter" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-900 flex items-center gap-2 flex-wrap">
+            <span>RC CANARD FLIGHT DEMO // PRO CON × ARDUINO</span>
+            <span class="text-[11px] font-mono px-2 py-0.5 bg-slate-100 text-slate-900 border border-slate-900">先尾翼機 / 3× SG90</span>
+          </h1>
+          <p class="text-xs text-slate-600">左スティック: ピッチ＆ロール（先尾翼エレボン） / 右スティック: ヨー（垂直尾翼ラダー）</p>
+        </div>
+      </div>
+
+      <!-- Connection & Utility Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Pro Controller WebHID Button -->
+        <button id="btnConnectHid" class="flex items-center gap-2 px-3.5 py-2 text-xs font-bold bg-white hover:bg-slate-100 text-slate-900 border border-slate-900 transition">
+          <span id="hidStatusDot" class="w-2.5 h-2.5 bg-slate-400"></span>
+          <span id="hidBtnLabel">Pro Con 接続 (WebHID)</span>
+        </button>
+
+        <!-- Calibrate Center Button -->
+        <button id="btnCalibrate" title="現在のスティック位置を中立点(0.00)としてリセット" class="px-3 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-400 transition">
+          キャリブレーション
+        </button>
+
+        <div class="h-6 w-px bg-slate-300 hidden sm:block"></div>
+
+        <!-- Arduino Web Serial Button -->
+        <div class="flex items-center border border-slate-900 bg-white">
+          <button id="btnConnectSerial" class="flex items-center gap-2 px-3 py-2 text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-r border-slate-900 transition">
+            <span id="serialStatusDot" class="w-2.5 h-2.5 bg-slate-400"></span>
+            <span id="serialBtnLabel">Arduino 接続 (Web Serial)</span>
+          </button>
+          <select id="baudRateSelect" aria-label="ボーレート" class="bg-white text-slate-900 text-xs font-mono px-2 py-2 focus:outline-none">
+            <option value="115200" selected>115200 bps</option>
+            <option value="57600">57600 bps</option>
+            <option value="9600">9600 bps</option>
+          </select>
+        </div>
+
+        <!-- Neutral 90 deg Reset -->
+        <button id="btnCenterServos" class="px-3 py-2 text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-700 transition">
+          中立リセット (90°)
+        </button>
+
+        <!-- Arduino Sketch Modal Trigger -->
+        <button id="btnOpenSketch" class="px-3 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white border border-slate-900 transition flex items-center gap-1.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="square" stroke-linejoin="miter" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+          </svg>
+          <span>Arduinoコード・配線図</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- LEFT COLUMN (5 cols): Switch Pro Controller Input & Servo Tuning -->
+    <section class="lg:col-span-5 xl:col-span-4 flex flex-col gap-4">
+
+      <!-- Card 1: Switch Pro Controller Live Input & Virtual Stick Tester -->
+      <div class="bg-white border border-slate-900 p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 bg-sky-600"></span>
+              <span>Pro Controller 入力モニター</span>
+            </h2>
+            <p class="text-[11px] text-slate-500 mt-0.5" id="inputModeSubtitle">未接続時：画面上のスティックをドラッグまたは矢印キー/WASDで操作</p>
+          </div>
+          <span id="inputSourceBadge" class="text-[10px] font-mono uppercase px-2 py-0.5 bg-slate-100 text-slate-800 border border-slate-400">
+            VIRTUAL / MOUSE
+          </span>
+        </div>
+
+        <!-- Interactive SVG Pro Controller Diagram (High-Contrast White Technical Style) -->
+        <div class="relative bg-slate-50 border border-slate-300 p-2 flex flex-col items-center justify-center select-none">
+          <svg id="proConSvg" viewBox="0 0 420 265" class="w-full max-w-[390px] h-auto touch-none">
+            <!-- Shoulder Buttons (ZL / L / R / ZR) -->
+            <rect id="btn_ZL" x="62" y="14" width="46" height="14" fill="#e2e8f0" stroke="#334155" stroke-width="1.2" />
+            <text x="85" y="24" text-anchor="middle" fill="#334155" font-size="8" font-family="monospace">ZL</text>
+
+            <rect id="btn_L" x="56" y="31" width="58" height="14" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <text x="85" y="41" text-anchor="middle" fill="#334155" font-size="8" font-family="monospace">L</text>
+
+            <rect id="btn_ZR" x="312" y="14" width="46" height="14" fill="#e2e8f0" stroke="#334155" stroke-width="1.2" />
+            <text x="335" y="24" text-anchor="middle" fill="#334155" font-size="8" font-family="monospace">ZR</text>
+
+            <rect id="btn_R" x="306" y="31" width="58" height="14" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <text x="335" y="41" text-anchor="middle" fill="#334155" font-size="8" font-family="monospace">R</text>
+
+            <!-- Controller Left & Right Grips -->
+            <polygon points="85,46 42,75 28,220 75,238 112,168 95,46" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5" />
+            <polygon points="335,46 378,75 392,220 345,238 308,168 325,46" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5" />
+
+            <!-- Main Center Shell -->
+            <polygon points="85,46 335,46 325,168 95,168" fill="#ffffff" stroke="#0f172a" stroke-width="1.5" />
+
+            <!-- Center System Buttons (-, Home, Capture, +) -->
+            <rect id="btn_MINUS" x="155" y="72" width="14" height="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <rect id="btn_PLUS" x="251" y="72" width="14" height="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <rect x="255" y="68" width="6" height="14" fill="none" stroke="#334155" stroke-width="1.2" pointer-events="none" />
+
+            <rect id="btn_CAPTURE" x="172" y="96" width="13" height="13" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <circle cx="178.5" cy="102.5" r="3.5" fill="none" stroke="#334155" stroke-width="1" pointer-events="none" />
+
+            <circle id="btn_HOME" cx="241" cy="102.5" r="7.5" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+            <path d="M237.5 103 L241 99.5 L244.5 103 V106 H237.5 Z" fill="none" stroke="#334155" stroke-width="1" pointer-events="none" />
+
+            <!-- Player LEDs -->
+            <g transform="translate(188, 156)">
+              <rect id="led1" x="0" y="0" width="7" height="4" fill="#0284c7" />
+              <rect id="led2" x="12" y="0" width="7" height="4" fill="#cbd5e1" />
+              <rect id="led3" x="24" y="0" width="7" height="4" fill="#cbd5e1" />
+              <rect id="led4" x="36" y="0" width="7" height="4" fill="#cbd5e1" />
+            </g>
+
+            <!-- D-Pad (Left Bottom) -->
+            <g transform="translate(142, 134)">
+              <rect id="btn_UP" x="-7" y="-22" width="14" height="15" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <rect id="btn_DOWN" x="-7" y="7" width="14" height="15" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <rect id="btn_LEFT" x="-22" y="-7" width="15" height="14" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <rect id="btn_RIGHT" x="7" y="-7" width="15" height="14" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <rect x="-7" y="-7" width="14" height="14" fill="#f1f5f9" />
+            </g>
+
+            <!-- ABXY Face Buttons (Right Top) -->
+            <g transform="translate(314, 88)">
+              <circle id="btn_X" cx="0" cy="-20" r="10.5" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <text x="0" y="-17" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="bold" pointer-events="none">X</text>
+
+              <circle id="btn_B" cx="0" cy="20" r="10.5" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <text x="0" y="23" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="bold" pointer-events="none">B</text>
+
+              <circle id="btn_Y" cx="-20" cy="0" r="10.5" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <text x="-20" y="3" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="bold" pointer-events="none">Y</text>
+
+              <circle id="btn_A" cx="20" cy="0" r="10.5" fill="#f1f5f9" stroke="#334155" stroke-width="1.2" />
+              <text x="20" y="3" text-anchor="middle" fill="#0f172a" font-size="9" font-weight="bold" pointer-events="none">A</text>
+            </g>
+
+            <!-- LEFT ANALOG STICK (Pitch & Roll) - Interactive Drag Zone -->
+            <g id="leftStickZone" class="cursor-grab active:cursor-grabbing" transform="translate(106, 88)">
+              <rect x="-34" y="-34" width="68" height="68" fill="#f8fafc" stroke="#0284c7" stroke-width="1.5" />
+              <line x1="-34" y1="0" x2="34" y2="0" stroke="#cbd5e1" stroke-width="1" />
+              <line x1="0" y1="-34" x2="0" y2="34" stroke="#cbd5e1" stroke-width="1" />
+              <circle id="leftDeadzoneCircle" cx="0" cy="0" r="4" fill="none" stroke="#0284c7" stroke-opacity="0.5" stroke-dasharray="2 2" />
+              <text x="0" y="-38" text-anchor="middle" fill="#0284c7" font-size="7.5" font-weight="bold" font-family="monospace">PITCH</text>
+              <text x="-38" y="3" text-anchor="end" fill="#0284c7" font-size="7.5" font-weight="bold" font-family="monospace">ROLL</text>
+              <g id="leftStickKnob" transform="translate(0, 0)">
+                <circle cx="0" cy="0" r="16" fill="#0f172a" stroke="#0284c7" stroke-width="2" />
+                <circle cx="0" cy="0" r="3" fill="#38bdf8" />
+              </g>
+            </g>
+
+            <!-- RIGHT ANALOG STICK (Yaw X-axis) - Interactive Drag Zone -->
+            <g id="rightStickZone" class="cursor-grab active:cursor-grabbing" transform="translate(274, 134)">
+              <rect x="-34" y="-34" width="68" height="68" fill="#f8fafc" stroke="#059669" stroke-width="1.5" />
+              <line x1="-34" y1="0" x2="34" y2="0" stroke="#cbd5e1" stroke-width="1" />
+              <line x1="0" y1="-34" x2="0" y2="34" stroke="#cbd5e1" stroke-width="1" />
+              <circle id="rightDeadzoneCircle" cx="0" cy="0" r="4" fill="none" stroke="#059669" stroke-opacity="0.5" stroke-dasharray="2 2" />
+              <text x="0" y="-38" text-anchor="middle" fill="#059669" font-size="7.5" font-weight="bold" font-family="monospace">YAW (X)</text>
+              <g id="rightStickKnob" transform="translate(0, 0)">
+                <circle cx="0" cy="0" r="16" fill="#0f172a" stroke="#059669" stroke-width="2" />
+                <circle cx="0" cy="0" r="3" fill="#34d399" />
+              </g>
+            </g>
+          </svg>
+
+          <!-- Live Normalized Stick Telemetry Readout -->
+          <div class="w-full grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-slate-300 text-center font-mono text-xs">
+            <div class="bg-white py-1.5 px-2 border border-slate-300">
+              <div class="text-[10px] text-slate-500">L-Y (ピッチ)</div>
+              <div id="valLeftY" class="text-sky-700 font-bold">+0.00</div>
+            </div>
+            <div class="bg-white py-1.5 px-2 border border-slate-300">
+              <div class="text-[10px] text-slate-500">L-X (ロール)</div>
+              <div id="valLeftX" class="text-sky-700 font-bold">+0.00</div>
+            </div>
+            <div class="bg-white py-1.5 px-2 border border-slate-300">
+              <div class="text-[10px] text-slate-500">R-X (ヨー)</div>
+              <div id="valRightX" class="text-emerald-700 font-bold">+0.00</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Deadzone Slider -->
+        <div class="flex items-center justify-between gap-3 bg-slate-50 px-3 py-2 border border-slate-300">
+          <label for="deadzoneSlider" class="text-xs font-medium text-slate-700 shrink-0">デッドゾーン: <span id="deadzoneVal" class="font-mono font-bold text-slate-900">0.08</span></label>
+          <input id="deadzoneSlider" type="range" min="0" max="0.25" step="0.01" value="0.08" class="w-full" />
+        </div>
+      </div>
+
+      <!-- Card 2: 3-Channel SG90 Servo Tuning (Reverse, Throw Angle, Trim) -->
+      <div class="bg-white border border-slate-900 p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2.5 h-2.5 bg-amber-500"></span>
+            <span>先尾翼・尾翼 サーボ設定 (SG90 × 3ch)</span>
+          </h2>
+          <button id="btnResetTuning" class="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline">設定初期化</button>
+        </div>
+
+        <div id="servoTuningContainer" class="flex flex-col gap-2.5">
+          <!-- Populated dynamically for Canard Left (D9), Canard Right (D10), Vertical Tail (D11) -->
+        </div>
+      </div>
+
+    </section>
+
+    <!-- RIGHT COLUMN (8 cols): 2D Canard Airplane Schematic & 3x SG90 Servo Horns -->
+    <section class="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
+
+      <!-- Card 3: 2D Canard Airplane Control Surface & Attitude Schematic -->
+      <div class="bg-white border border-slate-900 p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 bg-emerald-600"></span>
+              <span>先尾翼機 動翼・姿勢 2D模式図 (高アスペクト比主翼 / カナードエレボン)</span>
+            </h2>
+            <p class="text-[11px] text-slate-600">先尾翼機特性：機首上げ＝先尾翼の舵面下げ（揚力増）、機首下げ＝舵面上げ（揚力減）で動作します</p>
+          </div>
+          <div class="flex items-center gap-2 font-mono text-xs">
+            <span class="px-2.5 py-1 bg-slate-900 text-white">
+              TX (L,R,Y): <span id="liveSerialPacket" class="text-emerald-300 font-bold">90,90,90</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Dual View Area: Left = Top-Down Planform, Right = Front View & Rear HUD -->
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+
+          <!-- View A: Top-Down Canard Planform Schematic (7 cols) -->
+          <div class="md:col-span-7 blueprint-grid border border-slate-900 p-3 relative flex flex-col items-center justify-between min-h-[340px]">
+            <div class="w-full flex items-center justify-between text-[11px] font-mono font-bold text-slate-700 z-10 bg-white/90 px-1.5 py-0.5 border border-slate-300">
+              <span>TOP VIEW // 先尾翼機 平面図</span>
+             
+            </div>
+
+            <svg id="airplaneTopSvg" viewBox="0 0 380 310" class="w-full max-w-[380px] h-auto my-auto overflow-visible">
+              <!-- Compass / Reference Crosshairs -->
+              <circle cx="190" cy="155" r="142" fill="none" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 4" />
+              <line x1="190" y1="8" x2="190" y2="302" stroke="#cbd5e1" stroke-width="1" />
+              <line x1="25" y1="155" x2="355" y2="155" stroke="#cbd5e1" stroke-width="1" />
+              <text x="190" y="13" text-anchor="middle" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">NOSE / CANARD (0°)</text>
+
+              <!-- Rotating Aircraft Assembly -->
+              <g id="aircraftPlanformGroup" transform="translate(190, 155)">
+                <!-- Nose Tip Marker -->
+                <rect x="-2" y="-122" width="4" height="4" fill="#0284c7" />
+
+                <!-- CANARD HORIZONTAL STABILIZER (Rectangular Foreplane) -->
+                <rect x="-74" y="-102" width="70" height="17" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.5" />
+                <rect x="4" y="-102" width="70" height="17" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.5" />
+
+                <!-- LEFT CANARD ELEVON (Inboard section of Left Canard / Servo CH1 / Pin D9) -->
+                <g id="canardLeftGroup">
+                  <polygon id="canardLeftPoly" points="-46,-85 -6,-85 -6,-77 -46,-77" fill="#f59e0b" fill-opacity="0.7" stroke="#92400e" stroke-width="1.5" />
+                  <text id="canardLeftLabel" x="-52" y="-79" text-anchor="end" fill="#b45309" font-size="8" font-weight="bold" font-family="monospace">CAN-L: +0°</text>
+                </g>
+
+                <!-- RIGHT CANARD ELEVON (Inboard section of Right Canard / Servo CH2 / Pin D10) -->
+                <g id="canardRightGroup">
+                  <polygon id="canardRightPoly" points="6,-85 46,-85 46,-77 6,-77" fill="#0284c7" fill-opacity="0.7" stroke="#075985" stroke-width="1.5" />
+                  <text id="canardRightLabel" x="52" y="-79" text-anchor="start" fill="#0369a1" font-size="8" font-weight="bold" font-family="monospace">CAN-R: +0°</text>
+                </g>
+
+                <!-- HIGH-ASPECT-RATIO MAIN WING (Aft-mounted, Fixed / NO Control Surfaces) -->
+                <path d="M -4 14 L -175 18 L -175 34 L -4 37 Z" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5" />
+                <path d="M 4 14 L 175 18 L 175 34 L 4 37 Z" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.5" />
+
+                <!-- Slender Straight Carbon Boom Fuselage -->
+                <rect x="-4" y="-116" width="8" height="218" fill="#ffffff" stroke="#0f172a" stroke-width="1.6" />
+
+                <!-- Aft Vertical Stabilizer & RUDDER (Servo CH3 / Pin D11) -->
+                <line x1="0" y1="84" x2="0" y2="102" stroke="#0f172a" stroke-width="2.5" stroke-linecap="square" />
+                <g id="rudderPivot" transform="translate(0, 102)">
+                  <line x1="0" y1="0" x2="0" y2="18" stroke="#059669" stroke-width="3.5" stroke-linecap="square" />
+                  <rect x="-3" y="1" width="6" height="6" fill="#059669" />
+                  <text x="0" y="31" text-anchor="middle" fill="#047857" font-size="8" font-weight="bold" font-family="monospace">RUDDER</text>
+                </g>
+              </g>
+            </svg>
+
+            <!-- Legend Bar -->
+            <div class="w-full flex flex-wrap items-center justify-center gap-3 text-[10px] font-mono font-semibold text-slate-700 pt-1.5 border-t border-slate-300 bg-white/90">
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 bg-amber-400 border border-amber-800"></span>先尾翼 左 (CH1)</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 bg-sky-500 border border-sky-800"></span>先尾翼 右 (CH2)</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 bg-emerald-500 border border-emerald-800"></span>垂直尾翼 (CH3)</span>
+            </div>
+          </div>
+
+          <!-- View B: Front View Canard Deflection + Rear Attitude HUD (5 cols) -->
+          <div class="md:col-span-5 blueprint-grid border border-slate-900 p-3 flex flex-col justify-between gap-2 min-h-[340px]">
+
+            <!-- Top Sub-Panel: Front View Canard Elevon Deflection (Looking from Nose) -->
+            <div class="bg-white border border-slate-900 p-2.5">
+              <div class="flex items-center justify-between text-[10px] font-mono font-bold text-slate-700 mb-1 border-b border-slate-200 pb-1">
+                <span>前面図 (正面視)</span>
+                <span id="canardModeTag" class="text-sky-700">NEUTRAL</span>
+              </div>
+              <svg viewBox="0 0 240 72" class="w-full h-auto">
+                <!-- Center Nose Boom Reference -->
+                <rect x="112" y="28" width="16" height="16" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.5" />
+                <line x1="120" y1="16" x2="120" y2="56" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 2" />
+                <text x="120" y="67" text-anchor="middle" fill="#475569" font-size="7" font-weight="bold" font-family="monospace">NOSE CENTER</text>
+
+                <!-- Front View: Viewer's LEFT = Aircraft RIGHT Wing (CH2 / Sky Blue) -->
+                <line x1="20" y1="36" x2="112" y2="36" stroke="#0f172a" stroke-width="2" />
+                <line x1="34" y1="36" x2="104" y2="36" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2" />
+                <!-- Projected Trailing-Edge Flap Deflection (Up = -Y, Down = +Y) -->
+                <rect id="frontRightFlapRect" x="34" y="34" width="70" height="4" fill="#0284c7" stroke="#0f172a" stroke-width="0.8" />
+                <text x="20" y="13" fill="#0369a1" font-size="8" font-weight="bold" font-family="monospace">RIGHT (CH2)</text>
+                <text id="secRightDeg" x="20" y="64" fill="#0369a1" font-size="8" font-weight="bold" font-family="monospace">+0° (0)</text>
+
+                <!-- Front View: Viewer's RIGHT = Aircraft LEFT Wing (CH1 / Amber) -->
+                <line x1="128" y1="36" x2="220" y2="36" stroke="#0f172a" stroke-width="2" />
+                <line x1="136" y1="36" x2="206" y2="36" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2" />
+                <!-- Projected Trailing-Edge Flap Deflection (Up = -Y, Down = +Y) -->
+                <rect id="frontLeftFlapRect" x="136" y="34" width="70" height="4" fill="#f59e0b" stroke="#0f172a" stroke-width="0.8" />
+                <text x="220" y="13" text-anchor="end" fill="#b45309" font-size="8" font-weight="bold" font-family="monospace">LEFT (CH1)</text>
+                <text id="secLeftDeg" x="220" y="64" text-anchor="end" fill="#b45309" font-size="8" font-weight="bold" font-family="monospace">+0° (0)</text>
+              </svg>
+            </div>
+
+            <!-- Middle Sub-Panel: Rear / Artificial Horizon Attitude HUD -->
+            <div class="flex flex-col items-center bg-white border border-slate-900 p-2">
+              <div class="w-full flex items-center justify-between text-[10px] font-mono font-bold text-slate-700 mb-1">
+                <span>REAR // ATTITUDE HUD</span>
+                <span id="hudBankPitch" class="text-sky-700">R:0° P:0°</span>
+              </div>
+
+              <svg id="attitudeSvg" viewBox="0 0 240 165" class="w-full max-w-[230px] h-auto mx-auto">
+                <defs>
+                  <clipPath id="hudCircleClip">
+                    <rect x="46" y="10" width="148" height="136" />
+                  </clipPath>
+                </defs>
+
+                <!-- Outer Rectangular Bezel -->
+                <rect x="44" y="8" width="152" height="140" fill="#f8fafc" stroke="#0f172a" stroke-width="2" />
+
+                <!-- Clipped Artificial Horizon -->
+                <g clip-path="url(#hudCircleClip)">
+                  <g id="horizonDynamicGroup" transform="translate(120, 78) rotate(0) translate(0, 0)">
+                    <rect x="-150" y="-150" width="300" height="150" fill="#e0f2fe" />
+                    <rect x="-150" y="0" width="300" height="150" fill="#fef3c7" />
+                    <line x1="-150" y1="0" x2="150" y2="0" stroke="#0284c7" stroke-width="2" />
+                    <line x1="-28" y1="-20" x2="28" y2="-20" stroke="#475569" stroke-width="1" />
+                    <line x1="-16" y1="-10" x2="16" y2="-10" stroke="#64748b" stroke-width="1" />
+                    <line x1="-16" y1="10" x2="16" y2="10" stroke="#64748b" stroke-width="1" />
+                    <line x1="-28" y1="20" x2="28" y2="20" stroke="#475569" stroke-width="1" />
+                  </g>
+                </g>
+
+                <!-- Rear Aircraft Silhouette Reference -->
+                <g transform="translate(120, 78)">
+                  <line x1="-58" y1="0" x2="-10" y2="0" stroke="#0f172a" stroke-width="2.5" stroke-linecap="square" />
+                  <line x1="10" y1="0" x2="58" y2="0" stroke="#0f172a" stroke-width="2.5" stroke-linecap="square" />
+                  <rect x="-4" y="-4" width="8" height="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" />
+                  <line x1="0" y1="-4" x2="0" y2="-15" stroke="#0f172a" stroke-width="2.2" stroke-linecap="square" />
+                </g>
+
+                <!-- Bottom Yaw Slip Bar -->
+                <rect x="75" y="152" width="90" height="9" fill="#ffffff" stroke="#0f172a" stroke-width="1.2" />
+                <line x1="120" y1="152" x2="120" y2="161" stroke="#64748b" stroke-width="1" />
+                <rect id="yawSlipBall" x="116" y="153" width="8" height="7" fill="#059669" />
+              </svg>
+            </div>
+
+            <!-- Deflection Summary Bars -->
+            <div class="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div class="bg-white p-1.5 border border-slate-900 text-center">
+                <div class="text-slate-500">CANARD-L</div>
+                <div id="txtCanLState" class="text-amber-700 font-bold">0% (90°)</div>
+              </div>
+              <div class="bg-white p-1.5 border border-slate-900 text-center">
+                <div class="text-slate-500">CANARD-R</div>
+                <div id="txtCanRState" class="text-sky-700 font-bold">0% (90°)</div>
+              </div>
+              <div class="bg-white p-1.5 border border-slate-900 text-center">
+                <div class="text-slate-500">RUDDER</div>
+                <div id="txtRudState" class="text-emerald-700 font-bold">0% (90°)</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 4: 3x SG90 Servo Horn Mechanical Diagram (先尾翼左・先尾翼右・垂直尾翼) -->
+      <div class="bg-white border border-slate-900 p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+          <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2.5 h-2.5 bg-sky-600"></span>
+            <span>SG90 サーボモーター動作模式図 (PWM 0°〜180° / 中立 90°)</span>
+          </h2>
+          <span class="text-[11px] font-mono font-semibold text-slate-600">Arduino Uno R3: D9 / D10 / D11</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <!-- Servo 1: Canard Left (D9) -->
+          <div class="bg-slate-50 border border-slate-900 p-3 flex flex-col items-center">
+            <div class="w-full flex items-center justify-between text-xs font-bold mb-1">
+              <span class="text-amber-700">CH1: 先尾翼 左</span>
+              <span class="font-mono text-[11px] px-1.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-700">Pin D9</span>
+            </div>
+            <svg viewBox="0 0 180 135" class="w-full max-w-[180px] h-auto">
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#cbd5e1" stroke-width="8" />
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
+              <text x="16" y="108" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">0°</text>
+              <text x="90" y="22" text-anchor="middle" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">90°</text>
+              <text x="164" y="108" text-anchor="end" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">180°</text>
+              <rect x="66" y="72" width="48" height="44" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5" />
+              <rect x="60" y="84" width="60" height="8" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2" />
+              <g id="servoHorn1" transform="translate(90, 95) rotate(0)">
+                <polygon points="-5,0 -3,-54 3,-54 5,0" fill="#ffffff" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="-46" r="2.2" fill="#0f172a" />
+                <circle cx="0" cy="-36" r="2" fill="#0f172a" />
+                <circle cx="0" cy="0" r="8" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="0" r="2.5" fill="#0f172a" />
+              </g>
+            </svg>
+            <div class="w-full flex items-center justify-between font-mono text-xs pt-1.5 border-t border-slate-300">
+              <span id="servoPctText1" class="text-slate-600">指令: 0%</span>
+              <span id="servoAngleText1" class="text-amber-700 font-bold text-sm">90°</span>
+            </div>
+          </div>
+
+          <!-- Servo 2: Canard Right (D10) -->
+          <div class="bg-slate-50 border border-slate-900 p-3 flex flex-col items-center">
+            <div class="w-full flex items-center justify-between text-xs font-bold mb-1">
+              <span class="text-sky-700">CH2: 先尾翼 右</span>
+              <span class="font-mono text-[11px] px-1.5 py-0.5 bg-sky-100 text-sky-900 border border-sky-700">Pin D10</span>
+            </div>
+            <svg viewBox="0 0 180 135" class="w-full max-w-[180px] h-auto">
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#cbd5e1" stroke-width="8" />
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
+              <text x="16" y="108" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">0°</text>
+              <text x="90" y="22" text-anchor="middle" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">90°</text>
+              <text x="164" y="108" text-anchor="end" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">180°</text>
+              <rect x="66" y="72" width="48" height="44" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5" />
+              <rect x="60" y="84" width="60" height="8" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2" />
+              <g id="servoHorn2" transform="translate(90, 95) rotate(0)">
+                <polygon points="-5,0 -3,-54 3,-54 5,0" fill="#ffffff" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="-46" r="2.2" fill="#0f172a" />
+                <circle cx="0" cy="-36" r="2" fill="#0f172a" />
+                <circle cx="0" cy="0" r="8" fill="#0284c7" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="0" r="2.5" fill="#0f172a" />
+              </g>
+            </svg>
+            <div class="w-full flex items-center justify-between font-mono text-xs pt-1.5 border-t border-slate-300">
+              <span id="servoPctText2" class="text-slate-600">指令: 0%</span>
+              <span id="servoAngleText2" class="text-sky-700 font-bold text-sm">90°</span>
+            </div>
+          </div>
+
+          <!-- Servo 3: Vertical Tail / Rudder (D11) -->
+          <div class="bg-slate-50 border border-slate-900 p-3 flex flex-col items-center">
+            <div class="w-full flex items-center justify-between text-xs font-bold mb-1">
+              <span class="text-emerald-700">CH3: 垂直尾翼</span>
+              <span class="font-mono text-[11px] px-1.5 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-700">Pin D11</span>
+            </div>
+            <svg viewBox="0 0 180 135" class="w-full max-w-[180px] h-auto">
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#cbd5e1" stroke-width="8" />
+              <path d="M 25 95 A 65 65 0 0 1 155 95" fill="none" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
+              <text x="16" y="108" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">0°</text>
+              <text x="90" y="22" text-anchor="middle" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">90°</text>
+              <text x="164" y="108" text-anchor="end" fill="#475569" font-size="8" font-weight="bold" font-family="monospace">180°</text>
+              <rect x="66" y="72" width="48" height="44" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5" />
+              <rect x="60" y="84" width="60" height="8" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2" />
+              <g id="servoHorn3" transform="translate(90, 95) rotate(0)">
+                <polygon points="-5,0 -3,-54 3,-54 5,0" fill="#ffffff" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="-46" r="2.2" fill="#0f172a" />
+                <circle cx="0" cy="-36" r="2" fill="#0f172a" />
+                <circle cx="0" cy="0" r="8" fill="#059669" stroke="#0f172a" stroke-width="1.5" />
+                <circle cx="0" cy="0" r="2.5" fill="#0f172a" />
+              </g>
+            </svg>
+            <div class="w-full flex items-center justify-between font-mono text-xs pt-1.5 border-t border-slate-300">
+              <span id="servoPctText3" class="text-slate-600">指令: 0%</span>
+              <span id="servoAngleText3" class="text-emerald-700 font-bold text-sm">90°</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 5: Serial Communication Console & Status -->
+      <div class="bg-white border border-slate-900 p-3.5 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-slate-900">Web Serial 通信ログ</span>
+            <span id="txRateBadge" class="text-[10px] font-mono px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-400">TX: 40Hz (待機中)</span>
+          </div>
+          <button id="btnClearLog" class="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline">ログ消去</button>
+        </div>
+        <div id="serialLogBox" class="bg-slate-50 border border-slate-300 p-2.5 h-24 overflow-y-auto font-mono text-[11px] text-slate-800 space-y-0.5">
+          <div class="text-slate-500">[SYSTEM] 準備完了。Google Chrome / Microsoft Edge (デスクトップ版) で WebHID / Web Serial が利用可能です。</div>
+          <div class="text-slate-500">[INFO] 「Arduinoコード・配線図」ボタンから Uno R3 用スケッチをコピーできます。</div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Arduino Sketch & Wiring Guide Modal -->
+  <div id="sketchModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white border-2 border-slate-900 max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b-2 border-slate-900 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Arduino Uno R3 先尾翼機用 配線ガイド & スケッチ (.ino)</h3>
+          <p class="text-xs text-slate-600">先尾翼左 (D9)・先尾翼右 (D10)・垂直尾翼 (D11) の3個のSG90サーボを制御するコードです</p>
+        </div>
+        <button id="btnCloseSketch" class="p-1.5 bg-white hover:bg-slate-200 text-slate-900 border border-slate-900">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="square" stroke-linejoin="miter" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4 text-xs">
+        <!-- Wiring Instructions -->
+        <div class="bg-amber-50 border border-amber-800 p-3.5 text-amber-950 space-y-1.5">
+          <div class="font-bold text-amber-900 flex items-center gap-1.5">
+            <span>⚠️ 電源配線に関する重要な注意（SG90 × 3個）</span>
+          </div>
+          <p class="leading-relaxed">
+            SG90を3個同時に動かすと突入電流でArduino Unoの5Vレギュレータが電圧降下し、リセットがかかる場合があります。可能な限り<strong>外部5V電源（ACアダプタや電池ボックス等）</strong>からサーボの赤線(VCC)・茶線(GND)へ給電し、<strong>外部電源のGNDとArduinoのGNDを必ず共通接続</strong>してください。
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-[11px]">
+            <div class="bg-white p-2 border border-amber-800 text-amber-900">CH1 先尾翼 左 (Elevon L) → <strong>Pin D9</strong></div>
+            <div class="bg-white p-2 border border-sky-800 text-sky-900">CH2 先尾翼 右 (Elevon R) → <strong>Pin D10</strong></div>
+            <div class="bg-white p-2 border border-emerald-800 text-emerald-900">CH3 垂直尾翼 (Rudder) → <strong>Pin D11</strong></div>
+          </div>
+        </div>
+
+        <!-- Arduino Code Block -->
+        <div class="relative">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-mono font-bold text-slate-700">canard_flight_servo_controller.ino</span>
+            <button id="btnCopyCode" class="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition">
+              コードをコピー
+            </button>
+          </div>
+          <pre id="arduinoCodeBlock" class="bg-slate-50 border border-slate-900 p-4 font-mono text-[11.5px] leading-relaxed text-slate-900 overflow-x-auto select-all">#include &lt;Servo.h&gt;
+
+// 先尾翼機用 3個のSG90サーボオブジェクト定義
+Servo servoCanardLeft;   // CH1: 先尾翼 左 (エレボン左 / Pin D9)
+Servo servoCanardRight;  // CH2: 先尾翼 右 (エレボン右 / Pin D10)
+Servo servoVerticalTail; // CH3: 垂直尾翼  (ラダー     / Pin D11)
+
+const int PIN_CANARD_L = 9;
+const int PIN_CANARD_R = 10;
+const int PIN_RUDDER   = 11;
+
+void setup() {
+  // Web Serial API と同じボーレートに設定
+  Serial.begin(115200);
+  Serial.setTimeout(20);
+
+  // サーボピン割り当て & 中立位置(90度)へ初期化
+  servoCanardLeft.attach(PIN_CANARD_L);
+  servoCanardRight.attach(PIN_CANARD_R);
+  servoVerticalTail.attach(PIN_RUDDER);
+
+  servoCanardLeft.write(90);
+  servoCanardRight.write(90);
+  servoVerticalTail.write(90);
+
+  Serial.println("READY: Canard Aircraft 3-Axis Servo Controller");
+}
+
+void loop() {
+  // PCから "angL,angR,angY\n" (例: "90,90,90\n") 形式で受信
+  if (Serial.available() &gt; 0) {
+    int angL = Serial.parseInt(); // CH1: 先尾翼 左
+    int angR = Serial.parseInt(); // CH2: 先尾翼 右
+    int angY = Serial.parseInt(); // CH3: 垂直尾翼
+
+    // 改行コードまで読み飛ばし
+    if (Serial.read() == '\n') {
+      angL = constrain(angL, 0, 180);
+      angR = constrain(angR, 0, 180);
+      angY = constrain(angY, 0, 180);
+
+      servoCanardLeft.write(angL);
+      servoCanardRight.write(angR);
+      servoVerticalTail.write(angY);
+    }
+  }
+}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * RC Canard Flight Demo: Switch Pro Controller (WebHID) × Arduino Uno R3 (Web Serial)
+     * Canard Aircraft Model with Foreplane Elevon Mixing (Left Canard, Right Canard, Vertical Tail)
+     * ============================================================================
+     */
+
+    // --- Application State ---
+    const state = {
+      // Normalized stick values (-1.0 to +1.0)
+      sticks: {
+        lx: 0, // Roll
+        ly: 0, // Pitch
+        rx: 0, // Yaw
+        ry: 0
+      },
+      // Raw 12-bit stick values (0..4095) from Pro Controller
+      rawSticks: {
+        lx: 2048,
+        ly: 2048,
+        rx: 2048,
+        ry: 2048
+      },
+      // Calibration center offsets (12-bit)
+      calibration: {
+        lx: 2048,
+        ly: 2048,
+        rx: 2048,
+        ry: 2048
+      },
+      deadzone: 0.08,
+      // Per-channel servo configuration (Canard Left, Canard Right, Vertical Tail)
+      channels: [
+        { id: 'canardL', label: 'CH1: 先尾翼 左 (Elevon L)', pin: 'D9',  color: 'amber',   reverse: false, maxPct: 75, trim: 0, cmd: 0, angle: 90 },
+        { id: 'canardR', label: 'CH2: 先尾翼 右 (Elevon R)', pin: 'D10', color: 'sky',     reverse: false, maxPct: 75, trim: 0, cmd: 0, angle: 90 },
+        { id: 'rudder',  label: 'CH3: 垂直尾翼 (Rudder)',    pin: 'D11', color: 'emerald', reverse: false, maxPct: 75, trim: 0, cmd: 0, angle: 90 }
+      ],
+      // Hardware connection state
+      hidDevice: null,
+      serialPort: null,
+      serialWriter: null,
+      lastSentPacket: '',
+      // Virtual stick dragging state
+      draggingStick: null, // 'left' | 'right' | null
+      keysPressed: new Set(),
+      // Simulated heading angle for visual top-down feedback
+      simHeading: 0
+    };
+
+    // --- DOM Elements Cache ---
+    const els = {
+      btnConnectHid: document.getElementById('btnConnectHid'),
+      hidStatusDot: document.getElementById('hidStatusDot'),
+      hidBtnLabel: document.getElementById('hidBtnLabel'),
+      btnCalibrate: document.getElementById('btnCalibrate'),
+
+      btnConnectSerial: document.getElementById('btnConnectSerial'),
+      serialStatusDot: document.getElementById('serialStatusDot'),
+      serialBtnLabel: document.getElementById('serialBtnLabel'),
+      baudRateSelect: document.getElementById('baudRateSelect'),
+      btnCenterServos: document.getElementById('btnCenterServos'),
+
+      inputModeSubtitle: document.getElementById('inputModeSubtitle'),
+      inputSourceBadge: document.getElementById('inputSourceBadge'),
+      leftStickZone: document.getElementById('leftStickZone'),
+      rightStickZone: document.getElementById('rightStickZone'),
+      leftStickKnob: document.getElementById('leftStickKnob'),
+      rightStickKnob: document.getElementById('rightStickKnob'),
+      leftDeadzoneCircle: document.getElementById('leftDeadzoneCircle'),
+      rightDeadzoneCircle: document.getElementById('rightDeadzoneCircle'),
+
+      valLeftY: document.getElementById('valLeftY'),
+      valLeftX: document.getElementById('valLeftX'),
+      valRightX: document.getElementById('valRightX'),
+      deadzoneSlider: document.getElementById('deadzoneSlider'),
+      deadzoneVal: document.getElementById('deadzoneVal'),
+
+      servoTuningContainer: document.getElementById('servoTuningContainer'),
+      btnResetTuning: document.getElementById('btnResetTuning'),
+
+      liveSerialPacket: document.getElementById('liveSerialPacket'),
+      hudYawHeading: document.getElementById('hudYawHeading'),
+      hudBankPitch: document.getElementById('hudBankPitch'),
+      aircraftPlanformGroup: document.getElementById('aircraftPlanformGroup'),
+      canardLeftPoly: document.getElementById('canardLeftPoly'),
+      canardRightPoly: document.getElementById('canardRightPoly'),
+      canardLeftLabel: document.getElementById('canardLeftLabel'),
+      canardRightLabel: document.getElementById('canardRightLabel'),
+      rudderPivot: document.getElementById('rudderPivot'),
+
+      canardModeTag: document.getElementById('canardModeTag'),
+      frontLeftFlapRect: document.getElementById('frontLeftFlapRect'),
+      frontRightFlapRect: document.getElementById('frontRightFlapRect'),
+      secLeftDeg: document.getElementById('secLeftDeg'),
+      secRightDeg: document.getElementById('secRightDeg'),
+
+      horizonDynamicGroup: document.getElementById('horizonDynamicGroup'),
+      yawSlipBall: document.getElementById('yawSlipBall'),
+      txtCanLState: document.getElementById('txtCanLState'),
+      txtCanRState: document.getElementById('txtCanRState'),
+      txtRudState: document.getElementById('txtRudState'),
+
+      servoHorn1: document.getElementById('servoHorn1'),
+      servoHorn2: document.getElementById('servoHorn2'),
+      servoHorn3: document.getElementById('servoHorn3'),
+      servoPctText1: document.getElementById('servoPctText1'),
+      servoPctText2: document.getElementById('servoPctText2'),
+      servoPctText3: document.getElementById('servoPctText3'),
+      servoAngleText1: document.getElementById('servoAngleText1'),
+      servoAngleText2: document.getElementById('servoAngleText2'),
+      servoAngleText3: document.getElementById('servoAngleText3'),
+
+      serialLogBox: document.getElementById('serialLogBox'),
+      txRateBadge: document.getElementById('txRateBadge'),
+      btnClearLog: document.getElementById('btnClearLog'),
+
+      sketchModal: document.getElementById('sketchModal'),
+      btnOpenSketch: document.getElementById('btnOpenSketch'),
+      btnCloseSketch: document.getElementById('btnCloseSketch'),
+      btnCopyCode: document.getElementById('btnCopyCode'),
+      arduinoCodeBlock: document.getElementById('arduinoCodeBlock'),
+      toastContainer: document.getElementById('toastContainer')
+    };
+
+    // --- Non-blocking Toast Notification ---
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-white border-slate-900 text-slate-900',
+        success: 'bg-emerald-50 border-emerald-800 text-emerald-950',
+        warn: 'bg-amber-50 border-amber-800 text-amber-950',
+        error: 'bg-rose-50 border-rose-800 text-rose-950'
+      };
+      const div = document.createElement('div');
+      div.className = `pointer-events-auto px-4 py-2.5 border-2 text-xs font-bold transition-all duration-300 ${colors[type] || colors.info}`;
+      div.textContent = message;
+      els.toastContainer.appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transform = 'translateY(-6px)';
+        setTimeout(() => div.remove(), 300);
+      }, 3600);
+    }
+
+    // --- Serial Console Logger ---
+    function appendLog(msg, tone = 'default') {
+      const line = document.createElement('div');
+      const time = new Date().toLocaleTimeString('ja-JP', { hour12: false });
+      const toneClass = {
+        default: 'text-slate-800',
+        tx: 'text-emerald-700 font-semibold',
+        rx: 'text-sky-700 font-semibold',
+        warn: 'text-amber-700 font-semibold',
+        err: 'text-rose-700 font-semibold'
+      }[tone] || 'text-slate-800';
+      line.className = toneClass;
+      line.textContent = `[${time}] ${msg}`;
+      els.serialLogBox.appendChild(line);
+      if (els.serialLogBox.children.length > 80) {
+        els.serialLogBox.removeChild(els.serialLogBox.firstChild);
+      }
+      els.serialLogBox.scrollTop = els.serialLogBox.scrollHeight;
+    }
+
+    // --- Build Per-Channel Servo Tuning UI ---
+    function renderTuningControls() {
+      els.servoTuningContainer.innerHTML = '';
+      state.channels.forEach((ch, idx) => {
+        const badgeColor = {
+          amber: 'text-amber-900 bg-amber-100 border-amber-700',
+          sky: 'text-sky-900 bg-sky-100 border-sky-700',
+          emerald: 'text-emerald-900 bg-emerald-100 border-emerald-700'
+        }[ch.color];
+
+        const card = document.createElement('div');
+        card.className = 'bg-slate-50 border border-slate-400 p-2.5 flex flex-col gap-2';
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold text-slate-900">${ch.label}</span>
+              <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 border ${badgeColor}">${ch.pin}</span>
+            </div>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-slate-700 select-none">
+              <input type="checkbox" data-ch="${idx}" data-prop="reverse" ${ch.reverse ? 'checked' : ''} class="border-slate-900 text-slate-900 focus:ring-0" />
+              <span>リバース反転</span>
+            </label>
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-[11px]">
+            <div>
+              <div class="flex justify-between text-slate-600 mb-1">
+                <span>最大舵角 (EPA)</span>
+                <span id="rangeLabel_${idx}" class="font-mono font-bold text-slate-900">${ch.maxPct}% (±${Math.round(ch.maxPct * 0.6)}°)</span>
+              </div>
+              <input type="range" min="30" max="100" step="1" value="${ch.maxPct}" data-ch="${idx}" data-prop="maxPct" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-600 mb-1">
+                <span>トリム微調整</span>
+                <span id="trimLabel_${idx}" class="font-mono font-bold text-slate-900">${ch.trim >= 0 ? '+' : ''}${ch.trim}°</span>
+              </div>
+              <input type="range" min="-20" max="20" step="1" value="${ch.trim}" data-ch="${idx}" data-prop="trim" class="w-full" />
+            </div>
+          </div>
+        `;
+        els.servoTuningContainer.appendChild(card);
+      });
+
+      // Attach listeners
+      els.servoTuningContainer.querySelectorAll('input').forEach(input => {
+        input.addEventListener('input', (e) => {
+          const idx = Number(e.target.dataset.ch);
+          const prop = e.target.dataset.prop;
+          if (prop === 'reverse') {
+            state.channels[idx].reverse = e.target.checked;
+          } else if (prop === 'maxPct') {
+            state.channels[idx].maxPct = Number(e.target.value);
+            const pct = state.channels[idx].maxPct;
+            document.getElementById(`rangeLabel_${idx}`).textContent = `${pct}% (±${Math.round(pct * 0.6)}°)`;
+          } else if (prop === 'trim') {
+            state.channels[idx].trim = Number(e.target.value);
+            const t = state.channels[idx].trim;
+            document.getElementById(`trimLabel_${idx}`).textContent = `${t >= 0 ? '+' : ''}${t}°`;
+          }
+        });
+      });
+    }
+
+    // --- Normalization Helper with Deadzone ---
+    function normalizeStickAxis(rawVal, centerVal, deadzone) {
+      const span = 1450;
+      let norm = (rawVal - centerVal) / span;
+      norm = Math.max(-1, Math.min(1, norm));
+      if (Math.abs(norm) < deadzone) return 0;
+      const sign = Math.sign(norm);
+      return sign * ((Math.abs(norm) - deadzone) / (1 - deadzone));
+    }
+
+    // --- WebHID: Nintendo Switch Pro Controller (VID: 0x057e, PID: 0x2009) ---
+    let hidPacketCounter = 1;
+    async function sendProConSubcommand(device, subcmd, args = []) {
+      const buf = new Uint8Array(48);
+      buf[0] = (hidPacketCounter++) & 0x0F;
+      buf[1] = 0x00; buf[2] = 0x01; buf[3] = 0x40; buf[4] = 0x40;
+      buf[5] = 0x00; buf[6] = 0x01; buf[7] = 0x40; buf[8] = 0x40;
+      buf[9] = subcmd;
+      args.forEach((b, i) => { buf[10 + i] = b; });
+      await device.sendReport(0x01, buf);
+    }
+
+    async function connectProController() {
+      if (!('hid' in navigator)) {
+        showToast('このブラウザは WebHID API に対応していません (Chrome / Edge 推奨)', 'error');
+        appendLog('WebHID API がサポートされていません。仮想スティックをご利用ください。', 'err');
+        return;
+      }
+
+      if (state.hidDevice && state.hidDevice.opened) {
+        await state.hidDevice.close();
+        state.hidDevice = null;
+        updateHidConnectionUI(false);
+        appendLog('Pro Controller を切断しました。', 'warn');
+        return;
+      }
+
+      try {
+        const devices = await navigator.hid.requestDevice({
+          filters: [{ vendorId: 0x057e, productId: 0x2009 }]
+        });
+        if (!devices || devices.length === 0) return;
+
+        const device = devices[0];
+        if (!device.opened) {
+          await device.open();
+        }
+        state.hidDevice = device;
+
+        try {
+          await sendProConSubcommand(device, 0x03, [0x30]);
+          await new Promise(r => setTimeout(r, 60));
+          await sendProConSubcommand(device, 0x40, [0x01]);
+          await new Promise(r => setTimeout(r, 60));
+          await sendProConSubcommand(device, 0x30, [0x01]);
+        } catch (subErr) {
+          console.warn('Subcommand init warning (non-fatal):', subErr);
+        }
+
+        device.addEventListener('inputreport', handleProConInputReport);
+        updateHidConnectionUI(true, device.productName || 'Pro Controller');
+        showToast('Switch Pro Controller を接続しました！', 'success');
+        appendLog(`WebHID 接続完了: ${device.productName || 'Nintendo Switch Pro Controller'}`, 'rx');
+      } catch (err) {
+        console.error(err);
+        showToast(`Pro Con 接続エラー: ${err.message}`, 'error');
+        appendLog(`WebHID 接続失敗: ${err.message}`, 'err');
+      }
+    }
+
+    function updateHidConnectionUI(connected, name = '') {
+      if (connected) {
+        els.hidStatusDot.className = 'w-2.5 h-2.5 bg-sky-600';
+        els.hidBtnLabel.textContent = 'Pro Con 切断';
+        els.inputSourceBadge.textContent = 'WEBHID ACTIVE';
+        els.inputSourceBadge.className = 'text-[10px] font-mono font-bold uppercase px-2 py-0.5 bg-sky-100 text-sky-900 border border-sky-800';
+        els.inputModeSubtitle.textContent = `接続中: ${name}（左スティック: ピッチ/ロール、右スティック: ヨー）`;
+      } else {
+        els.hidStatusDot.className = 'w-2.5 h-2.5 bg-slate-400';
+        els.hidBtnLabel.textContent = 'Pro Con 接続 (WebHID)';
+        els.inputSourceBadge.textContent = 'VIRTUAL / MOUSE';
+        els.inputSourceBadge.className = 'text-[10px] font-mono uppercase px-2 py-0.5 bg-slate-100 text-slate-800 border border-slate-400';
+        els.inputModeSubtitle.textContent = '未接続時：画面上のスティックをドラッグまたは矢印キー/WASDで操作';
+      }
+    }
+
+    // Parse Nintendo Switch Pro Controller Input Report (0x30 / 0x21 / 0x3F)
+    function handleProConInputReport(event) {
+      const { reportId, data } = event;
+      if (reportId === 0x30 || reportId === 0x21) {
+        const bRight  = data.getUint8(2);
+        const bShared = data.getUint8(3);
+        const bLeft   = data.getUint8(4);
+
+        setButtonHighlight('btn_Y', !!(bRight & 0x01));
+        setButtonHighlight('btn_X', !!(bRight & 0x02));
+        setButtonHighlight('btn_B', !!(bRight & 0x04));
+        setButtonHighlight('btn_A', !!(bRight & 0x08));
+        setButtonHighlight('btn_R', !!(bRight & 0x40));
+        setButtonHighlight('btn_ZR', !!(bRight & 0x80));
+
+        setButtonHighlight('btn_MINUS', !!(bShared & 0x01));
+        setButtonHighlight('btn_PLUS', !!(bShared & 0x02));
+        setButtonHighlight('btn_HOME', !!(bShared & 0x10));
+        setButtonHighlight('btn_CAPTURE', !!(bShared & 0x20));
+
+        setButtonHighlight('btn_DOWN', !!(bLeft & 0x01));
+        setButtonHighlight('btn_UP', !!(bLeft & 0x02));
+        setButtonHighlight('btn_RIGHT', !!(bLeft & 0x04));
+        setButtonHighlight('btn_LEFT', !!(bLeft & 0x08));
+        setButtonHighlight('btn_L', !!(bLeft & 0x40));
+        setButtonHighlight('btn_ZL', !!(bLeft & 0x80));
+
+        const l0 = data.getUint8(5);
+        const l1 = data.getUint8(6);
+        const l2 = data.getUint8(7);
+        const lxRaw = l0 | ((l1 & 0x0F) << 8);
+        const lyRaw = (l1 >> 4) | (l2 << 4);
+
+        const r0 = data.getUint8(8);
+        const r1 = data.getUint8(9);
+        const r2 = data.getUint8(10);
+        const rxRaw = r0 | ((r1 & 0x0F) << 8);
+        const ryRaw = (r1 >> 4) | (r2 << 4);
+
+        state.rawSticks = { lx: lxRaw, ly: lyRaw, rx: rxRaw, ry: ryRaw };
+
+        state.sticks.lx = normalizeStickAxis(lxRaw, state.calibration.lx, state.deadzone);
+        state.sticks.ly = normalizeStickAxis(lyRaw, state.calibration.ly, state.deadzone);
+        state.sticks.rx = normalizeStickAxis(rxRaw, state.calibration.rx, state.deadzone);
+        state.sticks.ry = normalizeStickAxis(ryRaw, state.calibration.ry, state.deadzone);
+      } else if (reportId === 0x3f) {
+        const lx16 = data.getUint16(3, true);
+        const ly16 = data.getUint16(5, true);
+        const rx16 = data.getUint16(7, true);
+        state.sticks.lx = normalizeStickAxis(lx16 >> 4, 2048, state.deadzone);
+        state.sticks.ly = -normalizeStickAxis(ly16 >> 4, 2048, state.deadzone);
+        state.sticks.rx = normalizeStickAxis(rx16 >> 4, 2048, state.deadzone);
+      }
+    }
+
+    function setButtonHighlight(svgId, isPressed) {
+      const el = document.getElementById(svgId);
+      if (!el) return;
+      if (isPressed) {
+        el.classList.add('btn-active');
+      } else {
+        el.classList.remove('btn-active');
+      }
+    }
+
+    // Calibrate Stick Neutral Center
+    function calibrateSticks() {
+      if (state.hidDevice && state.hidDevice.opened) {
+        state.calibration = { ...state.rawSticks };
+        showToast('現在のスティック位置を中立点(0.00)に設定しました', 'success');
+        appendLog(`キャリブレーション実行: L(${state.calibration.lx}, ${state.calibration.ly}), R(${state.calibration.rx}, ${state.calibration.ry})`, 'rx');
+      } else {
+        state.sticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
+        showToast('仮想スティックを中立位置にリセットしました', 'info');
+      }
+    }
+
+    // --- Web Serial API: Arduino Uno R3 Connection ---
+    async function connectArduinoSerial() {
+      if (!('serial' in navigator)) {
+        showToast('このブラウザは Web Serial API に対応していません (Chrome / Edge 推奨)', 'error');
+        appendLog('Web Serial API がサポートされていません。', 'err');
+        return;
+      }
+
+      if (state.serialPort) {
+        await disconnectArduinoSerial();
+        return;
+      }
+
+      try {
+        const port = await navigator.serial.requestPort();
+        const baudRate = Number(els.baudRateSelect.value) || 115200;
+        await port.open({ baudRate });
+
+        state.serialPort = port;
+        state.serialWriter = port.writable.getWriter();
+        state.lastSentPacket = '';
+
+        updateSerialConnectionUI(true, baudRate);
+        showToast(`Arduino Uno R3 に接続しました (${baudRate} bps)`, 'success');
+        appendLog(`Web Serial 接続確立 (${baudRate} bps)`, 'rx');
+
+        readSerialLoop(port);
+      } catch (err) {
+        console.error(err);
+        showToast(`Arduino 接続エラー: ${err.message}`, 'error');
+        appendLog(`Web Serial 接続失敗: ${err.message}`, 'err');
+      }
+    }
+
+    async function disconnectArduinoSerial() {
+      try {
+        if (state.serialWriter) {
+          state.serialWriter.releaseLock();
+          state.serialWriter = null;
+        }
+        if (state.serialPort) {
+          await state.serialPort.close();
+          state.serialPort = null;
+        }
+      } catch (e) {
+        console.warn(e);
+      }
+      updateSerialConnectionUI(false);
+      appendLog('Arduino Serial ポートを切断しました。', 'warn');
+    }
+
+    async function readSerialLoop(port) {
+      const decoder = new TextDecoderStream();
+      const inputDone = port.readable.pipeTo(decoder.writable);
+      const reader = decoder.readable.getReader();
+      let buffer = '';
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            lines.forEach(line => {
+              const trimmed = line.trim();
+              if (trimmed) appendLog(`ARDUINO ← ${trimmed}`, 'rx');
+            });
+          }
+        }
+      } catch (err) {
+        // Port closed or disconnected
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    function updateSerialConnectionUI(connected, baudRate = 115200) {
+      if (connected) {
+        els.serialStatusDot.className = 'w-2.5 h-2.5 bg-emerald-600';
+        els.serialBtnLabel.textContent = 'Arduino 切断';
+        els.txRateBadge.textContent = `TX: 40Hz (${baudRate}bps)`;
+        els.txRateBadge.className = 'text-[10px] font-mono font-bold px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-800';
+      } else {
+        els.serialStatusDot.className = 'w-2.5 h-2.5 bg-slate-400';
+        els.serialBtnLabel.textContent = 'Arduino 接続 (Web Serial)';
+        els.txRateBadge.textContent = 'TX: 40Hz (未接続・プレビュー中)';
+        els.txRateBadge.className = 'text-[10px] font-mono px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-400';
+      }
+    }
+
+    // Transmit ASCII Servo Command ("90,90,90\n") at controlled rate (~40Hz)
+    const textEncoder = new TextEncoder();
+    let txLogThrottle = 0;
+
+    async function sendServoAnglesToArduino(pAngle, rAngle, yAngle, force = false) {
+      const packet = `${pAngle},${rAngle},${yAngle}\n`;
+      els.liveSerialPacket.textContent = `${pAngle},${rAngle},${yAngle}`;
+
+      if (!state.serialWriter) return;
+      if (!force && packet === state.lastSentPacket) return;
+
+      try {
+        await state.serialWriter.write(textEncoder.encode(packet));
+        state.lastSentPacket = packet;
+        txLogThrottle++;
+        if (force || txLogThrottle % 12 === 0) {
+          appendLog(`PC → ${pAngle},${rAngle},${yAngle}`, 'tx');
+        }
+      } catch (err) {
+        appendLog(`送信エラー: ${err.message}`, 'err');
+        await disconnectArduinoSerial();
+      }
+    }
+
+    // --- Interactive Virtual Stick Dragging (Mouse & Touch) ---
+    function setupVirtualSticks() {
+      const maxRadius = 26;
+
+      function updateStickFromPointer(stickType, clientX, clientY) {
+        const zone = stickType === 'left' ? els.leftStickZone : els.rightStickZone;
+        const rect = zone.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const scale = 68 / rect.width;
+
+        let dx = (clientX - cx) * scale;
+        let dy = (clientY - cy) * scale;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxRadius) {
+          dx = (dx / dist) * maxRadius;
+          dy = (dy / dist) * maxRadius;
+        }
+
+        const nx = dx / maxRadius;
+        const ny = -dy / maxRadius; // Up is positive
+
+        if (stickType === 'left') {
+          state.sticks.lx = Math.abs(nx) < state.deadzone ? 0 : nx;
+          state.sticks.ly = Math.abs(ny) < state.deadzone ? 0 : ny;
+        } else {
+          state.sticks.rx = Math.abs(nx) < state.deadzone ? 0 : nx;
+          state.sticks.ry = Math.abs(ny) < state.deadzone ? 0 : ny;
+        }
+      }
+
+      ['left', 'right'].forEach(type => {
+        const zone = type === 'left' ? els.leftStickZone : els.rightStickZone;
+        zone.addEventListener('pointerdown', (e) => {
+          if (state.hidDevice && state.hidDevice.opened) return;
+          state.draggingStick = type;
+          zone.setPointerCapture(e.pointerId);
+          updateStickFromPointer(type, e.clientX, e.clientY);
+        });
+        zone.addEventListener('pointermove', (e) => {
+          if (state.draggingStick !== type) return;
+          updateStickFromPointer(type, e.clientX, e.clientY);
+        });
+        const release = () => {
+          if (state.draggingStick === type) {
+            state.draggingStick = null;
+            if (type === 'left') {
+              state.sticks.lx = 0;
+              state.sticks.ly = 0;
+            } else {
+              state.sticks.rx = 0;
+              state.sticks.ry = 0;
+            }
+          }
+        };
+        zone.addEventListener('pointerup', release);
+        zone.addEventListener('pointercancel', release);
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        state.keysPressed.add(e.key.toLowerCase());
+      });
+      window.addEventListener('keyup', (e) => {
+        state.keysPressed.delete(e.key.toLowerCase());
+      });
+      window.addEventListener('blur', () => {
+        state.keysPressed.clear();
+      });
+    }
+
+    function applyKeyboardInputIfActive() {
+      if ((state.hidDevice && state.hidDevice.opened) || state.draggingStick) return;
+      if (state.keysPressed.size === 0) return;
+
+      let kx = 0;
+      let ky = 0;
+      let krx = 0;
+
+      if (state.keysPressed.has('a')) kx -= 1;
+      if (state.keysPressed.has('d')) kx += 1;
+      if (state.keysPressed.has('w')) ky += 1;
+      if (state.keysPressed.has('s')) ky -= 1;
+      if (state.keysPressed.has('q') || state.keysPressed.has('arrowleft')) krx -= 1;
+      if (state.keysPressed.has('e') || state.keysPressed.has('arrowright')) krx += 1;
+
+      state.sticks.lx = kx;
+      state.sticks.ly = ky;
+      state.sticks.rx = krx;
+    }
+
+    // --- Compute Servo Angles (0..180 deg) with CANARD (Foreplane) Elevon Mixing ---
+    function computeServoOutputs() {
+      // Mode 2 RC Stick Inputs:
+      // Pitch P in [-1, 1]: Pull stick down (ly < 0) -> Nose Up (P > 0)
+      // Roll  R in [-1, 1]: Push stick right (lx > 0) -> Bank Right (R > 0)
+      // Yaw   Y in [-1, 1]: Push right stick right (rx > 0) -> Yaw Right (Y > 0)
+      const P = -state.sticks.ly;
+      const R = state.sticks.lx;
+      const Y = state.sticks.rx;
+
+      // CANARD (Foreplane) Aerodynamic Sign Convention:
+      // Positive command (+cmd) = Trailing Edge UP (decreases foreplane lift -> Nose Down / Wing Down)
+      // Negative command (-cmd) = Trailing Edge DOWN (increases foreplane lift -> Nose Up / Wing Up)
+      //
+      // 1) Pitch Up (P > 0): Both foreplane trailing edges deflect DOWN (-P) to increase nose lift!
+      // 2) Pitch Down (P < 0): Both foreplane trailing edges deflect UP (-P) to reduce nose lift!
+      // 3) Roll Right (R > 0): Left foreplane deflects DOWN (-R, lifts left wing),
+      //                        Right foreplane deflects UP (+R, lowers right wing).
+      const uL = Math.max(-1, Math.min(1, -P - R));
+      const uR = Math.max(-1, Math.min(1, -P + R));
+      const uY = Math.max(-1, Math.min(1, Y));
+
+      const rawCommands = [uL, uR, uY];
+
+      state.channels.forEach((ch, idx) => {
+        const dir = ch.reverse ? -1 : 1;
+        const effectiveCmd = rawCommands[idx] * dir;
+        ch.cmd = effectiveCmd; // -1.0 to +1.0 (+ = Trailing Edge UP)
+
+        const maxDeg = (ch.maxPct / 100) * 60;
+        const target = Math.round(Math.max(0, Math.min(180, 90 + ch.trim + effectiveCmd * maxDeg)));
+        ch.angle = target;
+      });
+    }
+
+    // --- Update 2D Canard Schematic & Controller Visuals (60fps Render Loop) ---
+    function renderVisuals() {
+      const { lx, ly, rx } = state.sticks;
+      const maxOffset = 24;
+
+      // 1. Update Pro Controller Stick Knobs & Numeric Readouts
+      els.leftStickKnob.setAttribute('transform', `translate(${(lx * maxOffset).toFixed(1)}, ${(-ly * maxOffset).toFixed(1)})`);
+      els.rightStickKnob.setAttribute('transform', `translate(${(rx * maxOffset).toFixed(1)}, 0)`);
+
+      const dzRadius = Math.max(2, state.deadzone * maxOffset);
+      els.leftDeadzoneCircle.setAttribute('r', dzRadius.toFixed(1));
+      els.rightDeadzoneCircle.setAttribute('r', dzRadius.toFixed(1));
+
+      els.valLeftY.textContent = `${ly >= 0 ? '+' : ''}${ly.toFixed(2)}`;
+      els.valLeftX.textContent = `${lx >= 0 ? '+' : ''}${lx.toFixed(2)}`;
+      els.valRightX.textContent = `${rx >= 0 ? '+' : ''}${rx.toFixed(2)}`;
+
+      // 2. Control surface deflections relative to 90° center
+      // (+ = Trailing Edge UP, - = Trailing Edge DOWN)
+      const canLDefl = state.channels[0].angle - 90;
+      const canRDefl = state.channels[1].angle - 90;
+      const rudDefl  = state.channels[2].angle - 90;
+
+      // For a CANARD aircraft:
+      // Trailing edge DOWN (negative deflection) generates upward lift on the nose -> POSITIVE pitch moment (Nose Up)
+      const pitchMoment = -(canLDefl + canRDefl) * 0.5;
+      // Right trailing edge UP (+canRDefl) & Left trailing edge DOWN (-canLDefl) -> POSITIVE roll moment (Bank Right)
+      const rollMoment  = (canRDefl - canLDefl) * 0.5;
+
+      // 3. Update Top-Down Canard Airplane Planform View
+      const effectiveRud = Math.abs(rudDefl) > 0.5 ? rudDefl : 0;
+      state.simHeading = (state.simHeading + effectiveRud * 0.03 + 360) % 360;
+      els.hudYawHeading.textContent = `HDG: ${state.simHeading.toFixed(1)}°`;
+      els.aircraftPlanformGroup.setAttribute('transform', `translate(190, 155) rotate(${(rudDefl * 0.45).toFixed(1)})`);
+
+      const shiftL = canLDefl * 0.14;
+      const shiftR = canRDefl * 0.14;
+      els.canardLeftPoly.setAttribute('points', `-46,-85 -6,-85 -6,${(-77 - shiftL).toFixed(1)} -46,${(-77 - shiftL).toFixed(1)}`);
+      els.canardRightPoly.setAttribute('points', `6,-85 46,-85 46,${(-77 - shiftR).toFixed(1)} 6,${(-77 - shiftR).toFixed(1)}`);
+
+      els.canardLeftLabel.textContent  = `CAN-L: ${canLDefl >= 0 ? '+' : ''}${canLDefl}°`;
+      els.canardRightLabel.textContent = `CAN-R: ${canRDefl >= 0 ? '+' : ''}${canRDefl}°`;
+
+      // Aft Vertical Stabilizer Rudder (Yaw)
+      els.rudderPivot.setAttribute('transform', `translate(0, 102) rotate(${(-rudDefl * 0.85).toFixed(1)})`);
+
+      // 4. Update Front View Canard Elevon Deflection
+      // Trailing Edge UP (+defl) -> projects ABOVE hinge line (y < 36)
+      // Trailing Edge DOWN (-defl) -> projects BELOW hinge line (y > 36)
+      const maxFlapPx = 15;
+      const projL = (canLDefl / 45) * maxFlapPx;
+      const projR = (canRDefl / 45) * maxFlapPx;
+
+      const updateFrontFlapRect = (rectEl, projPx) => {
+        if (Math.abs(projPx) < 0.8) {
+          rectEl.setAttribute('y', '34');
+          rectEl.setAttribute('height', '4');
+        } else if (projPx > 0) {
+          // Trailing edge UP (above y=36)
+          const h = Math.min(maxFlapPx, projPx);
+          rectEl.setAttribute('y', (36 - h).toFixed(1));
+          rectEl.setAttribute('height', h.toFixed(1));
+        } else {
+          // Trailing edge DOWN (below y=36)
+          const h = Math.min(maxFlapPx, -projPx);
+          rectEl.setAttribute('y', '36');
+          rectEl.setAttribute('height', h.toFixed(1));
+        }
+      };
+
+      updateFrontFlapRect(els.frontLeftFlapRect, projL);
+      updateFrontFlapRect(els.frontRightFlapRect, projR);
+
+      els.secLeftDeg.textContent  = `${canLDefl >= 0 ? '+' : ''}${canLDefl}° (${canLDefl > 2 ? 'UP' : canLDefl < -2 ? 'DN' : '0'})`;
+      els.secRightDeg.textContent = `${canRDefl >= 0 ? '+' : ''}${canRDefl}° (${canRDefl > 2 ? 'UP' : canRDefl < -2 ? 'DN' : '0'})`;
+
+      // Canard mode tag accurately reflects foreplane aerodynamics:
+      // Pitch Up = foreplane flaps deflect DOWN together (同相下げ)
+      // Pitch Down = foreplane flaps deflect UP together (同相上げ)
+      if (Math.abs(pitchMoment) < 2 && Math.abs(rollMoment) < 2) {
+        els.canardModeTag.textContent = 'NEUTRAL';
+      } else if (Math.abs(pitchMoment) >= Math.abs(rollMoment)) {
+        els.canardModeTag.textContent = pitchMoment > 0 ? 'PITCH UP (同相下げ)' : 'PITCH DOWN (同相上げ)';
+      } else {
+        els.canardModeTag.textContent = rollMoment > 0 ? 'ROLL RIGHT (差動)' : 'ROLL LEFT (差動)';
+      }
+
+      // 5. Update Rear / Artificial Horizon Attitude HUD
+      const bankAngle = rollMoment * 0.9;
+      const pitchOffsetPx = pitchMoment * 0.65;
+      els.horizonDynamicGroup.setAttribute('transform', `translate(120, 78) rotate(${(-bankAngle).toFixed(1)}) translate(0, ${pitchOffsetPx.toFixed(1)})`);
+      els.hudBankPitch.textContent = `R:${rollMoment >= 0 ? '+' : ''}${rollMoment.toFixed(0)}° P:${pitchMoment >= 0 ? '+' : ''}${pitchMoment.toFixed(0)}°`;
+
+      // Yaw slip indicator
+      const slipX = 116 + (rudDefl / 45) * 34;
+      els.yawSlipBall.setAttribute('x', Math.max(78, Math.min(154, slipX)).toFixed(1));
+
+      // Status Text Badges
+      const pctL = Math.round(state.channels[0].cmd * 100);
+      const pctR = Math.round(state.channels[1].cmd * 100);
+      const pctY = Math.round(state.channels[2].cmd * 100);
+      els.txtCanLState.textContent = `${pctL >= 0 ? '+' : ''}${pctL}% (${state.channels[0].angle}°)`;
+      els.txtCanRState.textContent = `${pctR >= 0 ? '+' : ''}${pctR}% (${state.channels[1].angle}°)`;
+      els.txtRudState.textContent  = `${pctY >= 0 ? '+' : ''}${pctY}% (${state.channels[2].angle}°)`;
+
+      // 6. Update 3x SG90 Servo Horns
+      const horns = [els.servoHorn1, els.servoHorn2, els.servoHorn3];
+      const pctTexts = [els.servoPctText1, els.servoPctText2, els.servoPctText3];
+      const angleTexts = [els.servoAngleText1, els.servoAngleText2, els.servoAngleText3];
+      state.channels.forEach((ch, idx) => {
+        const svgRot = ch.angle - 90;
+        const pct = Math.round(ch.cmd * 100);
+        horns[idx].setAttribute('transform', `translate(90, 95) rotate(${svgRot})`);
+        pctTexts[idx].textContent = `指令: ${pct >= 0 ? '+' : ''}${pct}%`;
+        angleTexts[idx].textContent = `${ch.angle}°`;
+      });
+    }
+
+    // --- Event Listeners & Initialization ---
+    function init() {
+      renderTuningControls();
+      setupVirtualSticks();
+
+      els.btnConnectHid.addEventListener('click', connectProController);
+      els.btnCalibrate.addEventListener('click', calibrateSticks);
+      els.btnConnectSerial.addEventListener('click', connectArduinoSerial);
+
+      // Center Servos (90°) Button
+      els.btnCenterServos.addEventListener('click', async () => {
+        state.sticks = { lx: 0, ly: 0, rx: 0, ry: 0 };
+        state.channels.forEach(ch => { ch.trim = 0; ch.cmd = 0; ch.angle = 90; });
+        renderTuningControls();
+        await sendServoAnglesToArduino(90, 90, 90, true);
+        showToast('全サーボを中立位置 (90°) にリセットしました', 'info');
+      });
+
+      // Deadzone Slider
+      els.deadzoneSlider.addEventListener('input', (e) => {
+        state.deadzone = Number(e.target.value);
+        els.deadzoneVal.textContent = state.deadzone.toFixed(2);
+      });
+
+      // Reset Tuning
+      els.btnResetTuning.addEventListener('click', () => {
+        state.channels.forEach(ch => {
+          ch.reverse = false;
+          ch.maxPct = 75;
+          ch.trim = 0;
+        });
+        renderTuningControls();
+        showToast('サーボ設定を初期値に戻しました', 'info');
+      });
+
+      // Clear Serial Log
+      els.btnClearLog.addEventListener('click', () => {
+        els.serialLogBox.innerHTML = '';
+      });
+
+      // Sketch Modal Controls
+      els.btnOpenSketch.addEventListener('click', () => {
+        els.sketchModal.classList.remove('hidden');
+      });
+      els.btnCloseSketch.addEventListener('click', () => {
+        els.sketchModal.classList.add('hidden');
+      });
+      els.sketchModal.addEventListener('click', (e) => {
+        if (e.target === els.sketchModal) els.sketchModal.classList.add('hidden');
+      });
+
+      // Copy Arduino Sketch to Clipboard (iFrame safe fallback)
+      els.btnCopyCode.addEventListener('click', () => {
+        const text = els.arduinoCodeBlock.textContent;
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+          document.execCommand('copy');
+          showToast('Arduino スケッチをクリップボードにコピーしました！', 'success');
+        } catch (err) {
+          showToast('コピーに失敗しました。手動で選択してコピーしてください。', 'error');
+        }
+        document.body.removeChild(textarea);
+      });
+
+      // Handle HID / Serial physical disconnect events
+      if ('hid' in navigator) {
+        navigator.hid.addEventListener('disconnect', (e) => {
+          if (state.hidDevice && e.device === state.hidDevice) {
+            state.hidDevice = null;
+            updateHidConnectionUI(false);
+            showToast('Pro Controller が切断されました', 'warn');
+            appendLog('WebHID デバイスが切断されました。', 'warn');
+          }
+        });
+      }
+      if ('serial' in navigator) {
+        navigator.serial.addEventListener('disconnect', (e) => {
+          if (state.serialPort && e.target === state.serialPort) {
+            disconnectArduinoSerial();
+            showToast('Arduino が切断されました', 'warn');
+          }
+        });
+      }
+
+      // Main 60fps UI & Simulation Loop
+      function animationLoop() {
+        applyKeyboardInputIfActive();
+        computeServoOutputs();
+        renderVisuals();
+        requestAnimationFrame(animationLoop);
+      }
+      requestAnimationFrame(animationLoop);
+
+      // Fixed 40Hz (25ms) Serial Transmission Loop to prevent Arduino Uno buffer overflow
+      setInterval(() => {
+        const p = state.channels[0].angle;
+        const r = state.channels[1].angle;
+        const y = state.channels[2].angle;
+        sendServoAnglesToArduino(p, r, y, false);
+      }, 25);
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
